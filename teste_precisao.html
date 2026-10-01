@@ -1,0 +1,761 @@
+<title>Campo de Prova do Olhar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+
+<style>
+  /* Tema único escuro, por motivo técnico e não estético: a luminância da
+     tela altera a dilatação da pupila, e a calibração de limiar da
+     biblioteca (calibration.py) assume que a íris ocupa ~48% do olho. Uma
+     página clara contrairia a pupila e degradaria justamente a detecção
+     que esta página existe para medir. Todas as cores são explícitas para
+     a página se sustentar sobre qualquer fundo do host. */
+  :root {
+    --field: #0B0F14;
+    --panel: #131A22;
+    --panel-hi: #1B242F;
+    --rule: #22303D;
+    --ink: #E6EDF3;
+    --ink-dim: #7D8E9F;
+    --amber: #FFB000;
+    --amber-soft: rgba(255, 176, 0, 0.14);
+    --hit: #3FD68C;
+    --miss: #FF5C5C;
+    --trace: #58A6FF;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    background: var(--field);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .mono {
+    font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---------- Estrutura ---------- */
+  #app {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    height: 100%;
+  }
+
+  /* ---------- Faixa de leitura (status strip) ---------- */
+  #readout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 28px;
+    padding: 10px 20px;
+    padding-top: calc(10px + env(safe-area-inset-top, 0px));
+    background: var(--panel);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  #readout .brand {
+    font-family: "IBM Plex Mono", monospace;
+    font-weight: 600;
+    font-size: 13px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--amber);
+    white-space: nowrap;
+  }
+
+  .stat { display: flex; flex-direction: column; gap: 1px; min-width: 74px; }
+  .stat .k {
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+    white-space: nowrap;
+  }
+  .stat .v {
+    font-family: "IBM Plex Mono", monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 17px;
+    font-weight: 500;
+    line-height: 1.15;
+  }
+
+  #controls { margin-left: auto; display: flex; gap: 10px; flex-wrap: wrap; }
+
+  /* Controles grandes de propósito: a página precisa ser operável por um
+     cursor impreciso, controlado pelo olhar. */
+  button {
+    font: inherit;
+    font-weight: 500;
+    color: var(--ink);
+    background: var(--panel-hi);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 11px 20px;
+    min-height: 46px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover { background: #24313E; border-color: #34465A; }
+  button:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  button.primary {
+    background: var(--amber);
+    border-color: var(--amber);
+    color: #1A1200;
+    font-weight: 600;
+  }
+  button.primary:hover { background: #FFC233; border-color: #FFC233; }
+
+  /* ---------- Campo de medição ---------- */
+  #field { position: relative; overflow: hidden; background: var(--field); }
+
+  #scatter { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+  /* Retículo do alvo: anéis concêntricos, como uma mira de instrumento
+     óptico. Os anéis não são decorativos -- cada um marca um raio de
+     tolerância diferente, então dá pra ver a que distância o clique caiu. */
+  #target {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    display: none;
+  }
+  #target.on { display: block; }
+
+  #target .ring {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    border: 1px solid rgba(255, 176, 0, 0.35);
+  }
+  #target .core {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 10px; height: 10px;
+    border-radius: 50%;
+    background: var(--amber);
+    box-shadow: 0 0 14px rgba(255, 176, 0, 0.55);
+  }
+  #target .cross-h, #target .cross-v {
+    position: absolute;
+    top: 50%; left: 50%;
+    background: rgba(255, 176, 0, 0.5);
+  }
+  #target .cross-h { transform: translate(-50%, -50%); height: 1px; }
+  #target .cross-v { transform: translate(-50%, -50%); width: 1px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    #target.on .core { animation: pulse 1.6s ease-in-out infinite; }
+    @keyframes pulse {
+      0%, 100% { box-shadow: 0 0 14px rgba(255, 176, 0, 0.55); }
+      50% { box-shadow: 0 0 22px rgba(255, 176, 0, 0.9); }
+    }
+  }
+
+  /* ---------- Painéis sobre o campo ---------- */
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: rgba(11, 15, 20, 0.94);
+  }
+  .overlay[hidden] { display: none !important; }
+
+  .sheet {
+    width: min(760px, 100%);
+    max-height: 100%;
+    overflow-y: auto;
+    background: var(--panel);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    padding: 28px;
+  }
+
+  .sheet h1 {
+    margin: 0 0 6px;
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    text-wrap: balance;
+  }
+  .sheet h2 {
+    margin: 26px 0 10px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--amber);
+  }
+  .sheet p { margin: 0 0 12px; color: var(--ink-dim); max-width: 62ch; }
+  .sheet p strong { color: var(--ink); font-weight: 500; }
+
+  ol.steps { margin: 0; padding-left: 20px; color: var(--ink-dim); max-width: 62ch; }
+  ol.steps li { margin-bottom: 7px; }
+  ol.steps code, p code {
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 0.9em;
+    background: var(--panel-hi);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 1px 5px;
+    color: var(--ink);
+  }
+
+  .sheet-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 24px; }
+
+  /* ---------- Resultados ---------- */
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .metric { background: var(--panel-hi); padding: 14px 16px; }
+  .metric .k {
+    font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--ink-dim); margin-bottom: 4px;
+  }
+  .metric .v {
+    font-family: "IBM Plex Mono", monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 22px; font-weight: 500; line-height: 1.1;
+  }
+  .metric .sub { font-size: 11px; color: var(--ink-dim); margin-top: 3px; }
+
+  /* Diagnóstico: faixa de severidade à esquerda em vez de card com borda
+     completa -- o que precisa de atenção se lê de relance. */
+  .finding {
+    border-left: 3px solid var(--rule);
+    background: var(--panel-hi);
+    padding: 12px 16px;
+    margin-bottom: 8px;
+    border-radius: 0 3px 3px 0;
+  }
+  .finding.warn { border-left-color: var(--amber); }
+  .finding.bad { border-left-color: var(--miss); }
+  .finding.good { border-left-color: var(--hit); }
+  .finding .t { font-weight: 600; margin-bottom: 3px; }
+  .finding .d { font-size: 13px; color: var(--ink-dim); }
+  .finding .d code { font-size: 0.9em; }
+
+  table.sizes { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.sizes th, table.sizes td {
+    text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--rule);
+  }
+  table.sizes th {
+    font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--ink-dim); font-weight: 600;
+  }
+  table.sizes td.num {
+    font-family: "IBM Plex Mono", monospace; font-variant-numeric: tabular-nums;
+  }
+
+  .hint {
+    position: absolute;
+    left: 50%; bottom: 22px;
+    transform: translateX(-50%);
+    font-size: 13px;
+    color: var(--ink-dim);
+    background: rgba(19, 26, 34, 0.9);
+    border: 1px solid var(--rule);
+    border-radius: 3px;
+    padding: 8px 16px;
+    text-align: center;
+    max-width: calc(100% - 32px);
+  }
+
+  /* Aviso de janela não maximizada. Sem tela cheia, as coordenadas da
+     página não correspondem às da tela em que o cursor é posicionado, e a
+     medição sai distorcida -- especialmente no eixo vertical, onde a
+     barra do navegador rouba a maior parte do desvio. */
+  .alert {
+    border-left: 3px solid var(--miss);
+    background: rgba(255, 92, 92, 0.08);
+    padding: 12px 16px;
+    margin: 0 0 18px;
+    border-radius: 0 3px 3px 0;
+  }
+  .alert[hidden] { display: none !important; }
+  .alert .t { font-weight: 600; color: var(--miss); margin-bottom: 3px; }
+  .alert .d { font-size: 13px; color: var(--ink-dim); }
+
+  @media (max-width: 620px) {
+    .stat { min-width: 62px; }
+    .stat .v { font-size: 15px; }
+    #controls { width: 100%; }
+    #controls button { flex: 1; }
+    .sheet { padding: 20px; }
+  }
+</style>
+
+<div id="app">
+  <div id="readout">
+    <span class="brand">Campo de Prova</span>
+    <div class="stat"><span class="k">Alvo</span><span class="v" id="s-progress">—</span></div>
+    <div class="stat"><span class="k">Erro atual</span><span class="v" id="s-last">—</span></div>
+    <div class="stat"><span class="k">Erro médio</span><span class="v" id="s-mean">—</span></div>
+    <div class="stat"><span class="k">Desvio sist.</span><span class="v" id="s-bias">—</span></div>
+    <div class="stat"><span class="k">Tempo médio</span><span class="v" id="s-time">—</span></div>
+    <div id="controls">
+      <button id="btn-fullscreen" type="button">Tela cheia</button>
+      <button id="btn-restart" type="button">Reiniciar</button>
+    </div>
+  </div>
+
+  <div id="field">
+    <canvas id="scatter"></canvas>
+
+    <div id="target">
+      <div class="ring" style="width:60px;height:60px"></div>
+      <div class="ring" style="width:120px;height:120px"></div>
+      <div class="ring" style="width:200px;height:200px"></div>
+      <div class="cross-h" style="width:220px"></div>
+      <div class="cross-v" style="height:220px"></div>
+      <div class="core"></div>
+    </div>
+
+    <div class="hint" id="hint" hidden></div>
+
+    <!-- Tela inicial -->
+    <div class="overlay" id="intro">
+      <div class="sheet">
+        <h1>Campo de Prova do Olhar</h1>
+
+        <div class="alert" id="fs-alert" hidden>
+          <div class="t">A janela não está em tela cheia</div>
+          <div class="d">O cursor é posicionado em coordenadas de <strong>tela</strong>, mas os cliques são medidos em coordenadas de <strong>página</strong>. Sem tela cheia as duas não coincidem, e a medida sai distorcida — a barra do navegador rouba boa parte do eixo vertical. Clique em <strong>Tela cheia</strong> antes de iniciar.</div>
+        </div>
+
+        <p>Mede a precisão do cursor controlado pelo olhar: para cada alvo, registra <strong>onde você clicou</strong> versus <strong>onde o alvo estava</strong>. O padrão desses erros diz qual parâmetro ajustar.</p>
+
+        <h2>Como rodar</h2>
+        <ol class="steps">
+          <li>Em um terminal, inicie o controle por olhar: <code>python cursor_poc.py</code></li>
+          <li>Passe pela calibração de 5 pontos que ele pede.</li>
+          <li>Clique em <strong>Tela cheia</strong> aqui — sem isso as coordenadas da página não batem com as da tela.</li>
+          <li>Olhe para o centro de cada alvo e <strong>pisque para clicar</strong>.</li>
+          <li>São 12 alvos. Ao final, copie o relatório e mande para análise.</li>
+        </ol>
+
+        <h2>Por que o fundo é escuro</h2>
+        <p>Não é estética: o brilho da tela altera a dilatação da pupila, e o <code>calibration.py</code> do projeto escolhe o limiar de binarização assumindo que a íris ocupa cerca de 48% do olho. Uma página branca contrairia a pupila e degradaria justamente a detecção que estamos medindo.</p>
+
+        <div class="sheet-actions">
+          <button class="primary" id="btn-start" type="button">Iniciar teste</button>
+          <button id="btn-free" type="button">Modo livre</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Resultados -->
+    <div class="overlay" id="results" hidden>
+      <div class="sheet">
+        <h1>Relatório de precisão</h1>
+        <p id="r-summary">—</p>
+
+        <h2>Medidas</h2>
+        <div class="metrics" id="r-metrics"></div>
+
+        <h2>Diagnóstico</h2>
+        <div id="r-findings"></div>
+
+        <h2>Tamanho mínimo de alvo utilizável</h2>
+        <p>Com a precisão medida, esta é a taxa de acerto que botões de cada tamanho teriam. Serve para dimensionar a interface final do projeto.</p>
+        <table class="sizes">
+          <thead><tr><th>Diâmetro do botão</th><th>Acertos</th><th>Taxa</th></tr></thead>
+          <tbody id="r-sizes"></tbody>
+        </table>
+
+        <div class="sheet-actions">
+          <button class="primary" id="btn-copy" type="button">Copiar relatório</button>
+          <button id="btn-again" type="button">Repetir teste</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // Grade 4x3: cobre centro, meios de borda e os quatro cantos, que é onde
+  // o erro de mapeamento costuma divergir. Fração da área do campo.
+  var GRID = [
+    [0.10, 0.14], [0.37, 0.14], [0.63, 0.14], [0.90, 0.14],
+    [0.10, 0.50], [0.37, 0.50], [0.63, 0.50], [0.90, 0.50],
+    [0.10, 0.86], [0.37, 0.86], [0.63, 0.86], [0.90, 0.86]
+  ];
+  var BUTTON_SIZES = [32, 48, 64, 96, 128, 160];
+
+  var field = document.getElementById("field");
+  var canvas = document.getElementById("scatter");
+  var ctx = canvas.getContext("2d");
+  var targetEl = document.getElementById("target");
+  var hintEl = document.getElementById("hint");
+  var introEl = document.getElementById("intro");
+  var resultsEl = document.getElementById("results");
+
+  var mode = "idle";       // idle | test | free
+  var index = 0;
+  var shownAt = 0;
+  var samples = [];        // {tx, ty, cx, cy, dx, dy, dist, ms}
+
+  function fieldRect() { return field.getBoundingClientRect(); }
+
+  function resizeCanvas() {
+    var r = fieldRect();
+    var dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(r.width * dpr);
+    canvas.height = Math.round(r.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    redraw();
+  }
+
+  function targetPoint(i) {
+    var r = fieldRect();
+    return { x: GRID[i][0] * r.width, y: GRID[i][1] * r.height };
+  }
+
+  function showTarget(i) {
+    var p = targetPoint(i);
+    targetEl.style.left = p.x + "px";
+    targetEl.style.top = p.y + "px";
+    targetEl.classList.add("on");
+    shownAt = performance.now();
+  }
+
+  function hideTarget() { targetEl.classList.remove("on"); }
+
+  // Desenha o vetor de erro de cada amostra: origem no alvo, ponta onde o
+  // clique caiu. A forma da nuvem é o diagnóstico -- setas apontando todas
+  // para o mesmo lado significam desvio sistemático; espalhadas, ruído.
+  function redraw() {
+    var r = fieldRect();
+    ctx.clearRect(0, 0, r.width, r.height);
+    for (var i = 0; i < samples.length; i++) {
+      var s = samples[i];
+      ctx.strokeStyle = "rgba(88, 166, 255, 0.55)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(s.tx, s.ty);
+      ctx.lineTo(s.cx, s.cy);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(88, 166, 255, 0.95)";
+      ctx.beginPath();
+      ctx.arc(s.cx, s.cy, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(255, 176, 0, 0.5)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(s.tx, s.ty, 3, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  function mean(arr) {
+    if (!arr.length) return 0;
+    var t = 0;
+    for (var i = 0; i < arr.length; i++) t += arr[i];
+    return t / arr.length;
+  }
+
+  function stats() {
+    var dxs = samples.map(function (s) { return s.dx; });
+    var dys = samples.map(function (s) { return s.dy; });
+    var biasX = mean(dxs), biasY = mean(dys);
+    var meanDist = mean(samples.map(function (s) { return s.dist; }));
+    // Espalhamento em torno do desvio sistemático: quanto do erro é ruído
+    // aleatório e não um deslocamento constante e corrigível.
+    var spread = Math.sqrt(mean(samples.map(function (s) {
+      var ex = s.dx - biasX, ey = s.dy - biasY;
+      return ex * ex + ey * ey;
+    })));
+    var edge = [], center = [];
+    for (var i = 0; i < samples.length; i++) {
+      (isEdge(samples[i].gi) ? edge : center).push(samples[i].dist);
+    }
+    return {
+      n: samples.length,
+      meanDist: meanDist,
+      biasX: biasX, biasY: biasY,
+      biasMag: Math.hypot(biasX, biasY),
+      spread: spread,
+      edgeErr: mean(edge),
+      centerErr: mean(center),
+      meanMs: mean(samples.map(function (s) { return s.ms; }))
+    };
+  }
+
+  function isEdge(gi) {
+    var gx = GRID[gi][0], gy = GRID[gi][1];
+    return gx <= 0.12 || gx >= 0.88 || gy <= 0.16 || gy >= 0.84;
+  }
+
+  function updateReadout() {
+    var st = stats();
+    document.getElementById("s-progress").textContent =
+      mode === "test" ? (Math.min(index + 1, GRID.length) + "/" + GRID.length)
+        : (mode === "free" ? String(samples.length) : "—");
+    var last = samples[samples.length - 1];
+    document.getElementById("s-last").textContent = last ? Math.round(last.dist) + " px" : "—";
+    document.getElementById("s-mean").textContent = st.n ? Math.round(st.meanDist) + " px" : "—";
+    document.getElementById("s-bias").textContent = st.n ? Math.round(st.biasMag) + " px" : "—";
+    document.getElementById("s-time").textContent = st.n ? (st.meanMs / 1000).toFixed(1) + " s" : "—";
+  }
+
+  function record(clientX, clientY, gi) {
+    var r = fieldRect();
+    var cx = clientX - r.left, cy = clientY - r.top;
+    var t = targetPoint(gi);
+    var dx = cx - t.x, dy = cy - t.y;
+    samples.push({
+      gi: gi, tx: t.x, ty: t.y, cx: cx, cy: cy,
+      dx: dx, dy: dy, dist: Math.hypot(dx, dy),
+      ms: performance.now() - shownAt
+    });
+    redraw();
+    updateReadout();
+  }
+
+  field.addEventListener("click", function (e) {
+    if (e.target.closest("button")) return;
+    if (mode === "test") {
+      if (index >= GRID.length) return;
+      record(e.clientX, e.clientY, index);
+      index++;
+      if (index >= GRID.length) { finish(); } else { showTarget(index); }
+    } else if (mode === "free") {
+      // No modo livre o alvo salta para um ponto aleatório da grade a cada
+      // clique, para testar aquisição sem a sequência fixa.
+      record(e.clientX, e.clientY, index);
+      index = Math.floor(Math.random() * GRID.length);
+      showTarget(index);
+    }
+  });
+
+  // A altura da janela precisa cobrir praticamente a tela inteira. Uma
+  // tolerancia pequena absorve diferencas de barra de tarefas entre
+  // sistemas, sem deixar passar uma janela normal de navegador.
+  function isFullscreenish() {
+    if (document.fullscreenElement) return true;
+    return (window.innerHeight / screen.height) > 0.92 &&
+           (window.innerWidth / screen.width) > 0.92;
+  }
+
+  function refreshFullscreenAlert() {
+    var alertEl = document.getElementById("fs-alert");
+    if (alertEl) alertEl.hidden = isFullscreenish();
+  }
+
+  function start(newMode) {
+    if (!isFullscreenish()) {
+      refreshFullscreenAlert();
+      hintEl.hidden = false;
+      hintEl.textContent = "Ative a tela cheia primeiro — sem isso a medição sai distorcida.";
+      return;
+    }
+    mode = newMode;
+    index = newMode === "free" ? Math.floor(Math.random() * GRID.length) : 0;
+    samples = [];
+    introEl.hidden = true;
+    resultsEl.hidden = true;
+    hintEl.hidden = false;
+    hintEl.textContent = newMode === "test"
+      ? "Olhe para o centro do alvo e pisque para clicar."
+      : "Modo livre: pisque para clicar. Use Reiniciar para voltar.";
+    redraw();
+    updateReadout();
+    showTarget(index);
+  }
+
+  function finish() {
+    mode = "idle";
+    hideTarget();
+    hintEl.hidden = true;
+    renderResults();
+    resultsEl.hidden = false;
+  }
+
+  function metric(k, v, sub) {
+    return '<div class="metric"><div class="k">' + k + '</div><div class="v">' + v +
+      '</div>' + (sub ? '<div class="sub">' + sub + "</div>" : "") + "</div>";
+  }
+
+  function finding(level, title, detail) {
+    return '<div class="finding ' + level + '"><div class="t">' + title +
+      '</div><div class="d">' + detail + "</div></div>";
+  }
+
+  function renderResults() {
+    var st = stats();
+    var r = fieldRect();
+    var pctScreen = (st.meanDist / r.width) * 100;
+
+    document.getElementById("r-summary").innerHTML =
+      "Em <strong>" + st.n + " alvos</strong>, o clique caiu em média a <strong>" +
+      Math.round(st.meanDist) + " px</strong> do centro — cerca de <strong>" +
+      pctScreen.toFixed(1) + "%</strong> da largura do campo, com tempo médio de aquisição de <strong>" +
+      (st.meanMs / 1000).toFixed(1) + " s</strong>.";
+
+    var dirX = st.biasX >= 0 ? "direita" : "esquerda";
+    var dirY = st.biasY >= 0 ? "baixo" : "cima";
+    document.getElementById("r-metrics").innerHTML =
+      metric("Erro médio", Math.round(st.meanDist) + " px", pctScreen.toFixed(1) + "% da largura") +
+      metric("Desvio sistemático", Math.round(st.biasMag) + " px",
+        Math.round(Math.abs(st.biasX)) + "px " + dirX + " · " + Math.round(Math.abs(st.biasY)) + "px " + dirY) +
+      metric("Espalhamento", Math.round(st.spread) + " px", "ruído em torno do desvio") +
+      metric("Erro nas bordas", Math.round(st.edgeErr) + " px", "vs " + Math.round(st.centerErr) + " px no centro") +
+      metric("Tempo de aquisição", (st.meanMs / 1000).toFixed(1) + " s", "do alvo aparecer até o clique");
+
+    // Diagnóstico: cada padrão de erro aponta para um parâmetro diferente
+    // do cursor_poc.py. É isso que torna o teste acionável.
+    var out = [];
+    if (st.biasMag > st.spread && st.biasMag > 40) {
+      out.push(finding("bad", "Desvio sistemático domina o erro",
+        "Os cliques caem consistentemente " + Math.round(Math.abs(st.biasX)) + "px para a " + dirX +
+        " e " + Math.round(Math.abs(st.biasY)) + "px para " + dirY +
+        ". Erro constante como esse é de calibração, não de ruído: rode <code>python cursor_poc.py --recalibrate</code> mantendo a cabeça na mesma posição em que vai usar depois."));
+    } else if (st.spread > st.biasMag && st.spread > 60) {
+      out.push(finding("warn", "Ruído domina o erro",
+        "Os cliques espalham " + Math.round(st.spread) + "px em torno do desvio médio, sem direção preferencial. " +
+        "Isso é instabilidade na detecção da pupila: aumente <code>RATIO_MEDIAN_WINDOW</code> (7 ou 9) e melhore a iluminação frontal do rosto."));
+    } else if (st.n) {
+      out.push(finding("good", "Erro equilibrado entre desvio e ruído",
+        "Nenhum dos dois domina. O ganho a essa altura vem de subir a resolução de captura ou trocar a base de detecção."));
+    }
+
+    if (st.edgeErr > st.centerErr * 1.6 && st.n) {
+      out.push(finding("warn", "Erro muito maior nas bordas que no centro",
+        "Bordas a " + Math.round(st.edgeErr) + "px contra " + Math.round(st.centerErr) +
+        "px no centro. A faixa calibrada não está cobrindo todo o alcance do olhar: recalibre olhando bem para os pontos das extremidades, ou reduza <code>RESPONSE_EXPONENT</code> (de 2.0 para 1.5)."));
+    } else if (st.centerErr > st.edgeErr * 1.6 && st.n) {
+      out.push(finding("warn", "Erro maior no centro que nas bordas",
+        "A curva de resposta está amortecendo demais perto do centro. Reduza <code>RESPONSE_EXPONENT</code> para 1.5 ou 1.2."));
+    }
+
+    if (st.meanMs > 4000 && st.n) {
+      out.push(finding("warn", "Aquisição lenta",
+        (st.meanMs / 1000).toFixed(1) + "s por alvo. Se o cursor demora a chegar (e não é você procurando o alvo), suba <code>SMOOTHING_ALPHA_MAX</code>."));
+    }
+    document.getElementById("r-findings").innerHTML = out.join("");
+
+    var rows = BUTTON_SIZES.map(function (size) {
+      var radius = size / 2;
+      var hits = samples.filter(function (s) { return s.dist <= radius; }).length;
+      var pct = st.n ? Math.round((hits / st.n) * 100) : 0;
+      var color = pct >= 90 ? "var(--hit)" : (pct >= 60 ? "var(--amber)" : "var(--miss)");
+      return "<tr><td class='num'>" + size + " px</td><td class='num'>" + hits + "/" + st.n +
+        "</td><td class='num' style='color:" + color + "'>" + pct + "%</td></tr>";
+    });
+    document.getElementById("r-sizes").innerHTML = rows.join("");
+  }
+
+  function reportText() {
+    var st = stats();
+    var r = fieldRect();
+    var lines = [
+      "RELATORIO - Campo de Prova do Olhar",
+      "Campo: " + Math.round(r.width) + "x" + Math.round(r.height) + " px" +
+        " | tela: " + screen.width + "x" + screen.height +
+        " | tela cheia: " + (isFullscreenish() ? "SIM" : "NAO (medida invalida)"),
+      "Amostras: " + st.n,
+      "Erro medio: " + Math.round(st.meanDist) + " px (" + ((st.meanDist / r.width) * 100).toFixed(1) + "% da largura)",
+      "Desvio sistematico: dx=" + Math.round(st.biasX) + " dy=" + Math.round(st.biasY) +
+        " (magnitude " + Math.round(st.biasMag) + " px)",
+      "Espalhamento (ruido): " + Math.round(st.spread) + " px",
+      "Erro bordas: " + Math.round(st.edgeErr) + " px | Erro centro: " + Math.round(st.centerErr) + " px",
+      "Tempo medio de aquisicao: " + (st.meanMs / 1000).toFixed(2) + " s",
+      "",
+      "Taxa de acerto por tamanho de botao:"
+    ];
+    BUTTON_SIZES.forEach(function (size) {
+      var hits = samples.filter(function (s) { return s.dist <= size / 2; }).length;
+      lines.push("  " + size + "px: " + hits + "/" + st.n +
+        " (" + (st.n ? Math.round((hits / st.n) * 100) : 0) + "%)");
+    });
+    lines.push("", "Amostras (alvo -> clique, erro):");
+    samples.forEach(function (s, i) {
+      lines.push("  " + (i + 1) + ". alvo(" + Math.round(s.tx) + "," + Math.round(s.ty) +
+        ") clique(" + Math.round(s.cx) + "," + Math.round(s.cy) +
+        ") dx=" + Math.round(s.dx) + " dy=" + Math.round(s.dy) +
+        " dist=" + Math.round(s.dist) + "px t=" + (s.ms / 1000).toFixed(2) + "s");
+    });
+    return lines.join("\n");
+  }
+
+  document.getElementById("btn-start").addEventListener("click", function () { start("test"); });
+  document.getElementById("btn-free").addEventListener("click", function () { start("free"); });
+  document.getElementById("btn-again").addEventListener("click", function () { start("test"); });
+
+  document.getElementById("btn-restart").addEventListener("click", function () {
+    mode = "idle";
+    samples = [];
+    index = 0;
+    hideTarget();
+    hintEl.hidden = true;
+    resultsEl.hidden = true;
+    introEl.hidden = false;
+    redraw();
+    updateReadout();
+  });
+
+  document.getElementById("btn-fullscreen").addEventListener("click", function () {
+    if (document.fullscreenElement) {
+      document.exitFullscreen();
+    } else if (document.documentElement.requestFullscreen) {
+      document.documentElement.requestFullscreen().catch(function () {
+        hintEl.hidden = false;
+        hintEl.textContent = "O navegador recusou a tela cheia. Use F11.";
+      });
+    }
+  });
+
+  document.getElementById("btn-copy").addEventListener("click", function () {
+    var btn = this;
+    var text = reportText();
+    function done() { btn.textContent = "Copiado"; setTimeout(function () { btn.textContent = "Copiar relatório"; }, 1600); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else { fallback(); }
+    function fallback() {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand("copy"); done(); } catch (err) { btn.textContent = "Selecione e copie manualmente"; }
+      document.body.removeChild(ta);
+    }
+  });
+
+  window.addEventListener("resize", function () {
+    resizeCanvas();
+    refreshFullscreenAlert();
+  });
+  document.addEventListener("fullscreenchange", refreshFullscreenAlert);
+  resizeCanvas();
+  refreshFullscreenAlert();
+  updateReadout();
+})();
+</script>
