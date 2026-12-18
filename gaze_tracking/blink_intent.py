@@ -185,7 +185,7 @@ class BlinkIntentClassifier:
         """
         if not self.is_trained:
             return "não treinado"
-        pairs = sorted(zip(FEATURE_NAMES, self._weights), key=lambda p: -abs(p[1]))
+        pairs = sorted(zip(FEATURE_NAMES, self._weights, strict=False), key=lambda p: -abs(p[1]))
         return " | ".join(f"{name}={weight:+.2f}" for name, weight in pairs)
 
     # ------------------------------------------------------------------

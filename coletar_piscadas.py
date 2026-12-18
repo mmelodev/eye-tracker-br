@@ -37,7 +37,7 @@ import cv2
 import numpy as np
 
 from gaze_tracking import BlinkIntentClassifier, BlinkTracker, MediaPipeGazeTracking
-from gaze_tracking.blink_intent import FEATURE_NAMES, extract_features
+from gaze_tracking.blink_intent import extract_features
 
 MODEL_FILE = "blink_intent_model.json"
 DATA_FILE = "blink_samples.json"
@@ -203,7 +203,7 @@ def main():
     print()
     print(f"Modelo treinado e salvo em '{MODEL_FILE}'.")
     print(f"  acerto no proprio treino: {model.training_accuracy * 100:.1f}%")
-    print(f"  pesos aprendidos (features padronizadas, maior modulo = mais peso):")
+    print("  pesos aprendidos (features padronizadas, maior modulo = mais peso):")
     print(f"    {model.weights_report()}")
     print()
     print("Atencao: 'acerto no treino' sempre superestima. O teste honesto e")

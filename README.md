@@ -44,7 +44,7 @@ Essa base se mostrou insuficiente para mover um cursor até um ponto específico
 | Movimento de cabeça | não tratado | **pose de cabeça entra no modelo** |
 | Piscada | flag `is_blinking()` | **clique por piscada deliberada**, com classificador opcional treinado por pessoa |
 
-A base dlib original continua no repositório como **legado opcional**, apenas para comparação (`--legacy`).
+A base dlib original foi removida do repositório: ela não é mais usada e exigia compilar o dlib e baixar um modelo de ~95 MB.
 
 ---
 
@@ -73,23 +73,16 @@ webcam ──► EAR (abertura do olho) ──► BlinkTracker ──► BlinkIn
 ├── cursor_poc.py              # Aplicativo principal: controle do cursor pelo olhar + clique por piscada
 ├── coletar_piscadas.py        # Coleta piscadas rotuladas e treina o classificador de intenção
 ├── teste_precisao.html        # "Campo de Prova": página para medir a precisão do cursor
-├── example.py                 # Demo do GazeTracking original (requer o extra [legacy])
 ├── gaze_tracking/
 │   ├── __init__.py
 │   ├── mediapipe_tracking.py  # Rastreador principal (MediaPipe)
 │   ├── features.py            # Montagem do vetor de features
 │   ├── screen_calibration.py  # Mapeamento olhar → tela (ridge + validação cruzada)
 │   ├── blink_intent.py        # Detecção de piscada e classificador de intenção
-│   ├── gaze_tracking.py       # [legado] Rastreador dlib original
-│   ├── eye.py, pupil.py       # [legado] Isolamento do olho e detecção de pupila
-│   ├── calibration.py         # [legado] Calibração do limiar de binarização
 │   └── trained_models/
-│       ├── face_landmarker.task                 # Modelo MediaPipe (~3,7 MB)
-│       └── shape_predictor_68_face_landmarks.dat # [legado] Modelo dlib (~95 MB)
+│       └── face_landmarker.task   # Modelo MediaPipe (~3,7 MB)
 ├── pyproject.toml
-├── environment.yml            # [legado] Ambiente conda da base dlib
-├── Dockerfile, build_and_run.sh # [legado] Container Linux da demo original
-└── PRÉ PROJETO .docx          # Documento de pré-projeto (motivação e roadmap original)
+└── LICENSE
 ```
 
 ---
@@ -116,14 +109,11 @@ uv venv
 uv pip install -e .
 ```
 
-Extras opcionais:
+Ferramentas de desenvolvimento (ruff e pytest):
 
 ```shell
-pip install -e ".[dev]"     # ruff e pytest
-pip install -e ".[legacy]"  # dlib, só para comparar com a base antiga
+pip install -e ".[dev]"
 ```
-
-> **Sobre o dlib:** ele não é mais necessário. Instale o extra `legacy` apenas se for usar `--legacy` ou `example.py`. A instalação do dlib pode exigir CMake e um compilador C++, e pode não haver wheel para versões recentes do Python.
 
 ---
 
@@ -149,7 +139,6 @@ Opções:
 | Flag | Efeito |
 |---|---|
 | `--recalibrate` | Ignora a calibração salva e calibra de novo |
-| `--legacy` | Usa a base dlib antiga (requer `.[legacy]`), com calibração separada |
 
 A janela de vídeo mostra dados de diagnóstico: razões de olhar, alvo bruto, posição suavizada e um aviso quando a cabeça sai da pose vista na calibração.
 
@@ -240,11 +229,10 @@ Para referência, o estado da arte com webcam fica em torno de 139 px de erro m�
 
 ### Organização do repositório (prioritário para o open-source)
 
-- [ ] Atualizar `pyproject.toml`: nome do pacote, autores e URLs ainda apontam para o projeto original.
-- [ ] Remover do versionamento `blink_samples.json` e `blink_intent_model.json`. São dados pessoais de piscada e devem entrar no `.gitignore`, como já acontece com `gaze_calibration*.json`.
-- [ ] Decidir se `PRÉ PROJETO .docx` e o backup devem ficar públicos; se sim, considerar convertê-los para Markdown em `docs/`.
-- [ ] Tirar o modelo dlib de ~95 MB do repositório (download sob demanda ou Git LFS). Ele está perto do limite de 100 MB do GitHub e não é mais necessário por padrão.
-- [ ] Atualizar ou aposentar `example.py`, `Dockerfile`, `build_and_run.sh` e `environment.yml`, que ainda usam a base dlib (o Docker hoje não instala o dlib, então a demo dele falha).
+- [x] Atualizar `pyproject.toml` (nome, autores e URLs).
+- [x] Remover do versionamento `blink_samples.json` e `blink_intent_model.json` (dados pessoais, agora no `.gitignore`).
+- [x] Remover a base dlib legada, o modelo de ~95 MB, a demo `example.py`, o Docker e o ambiente conda.
+- [ ] Reescrever o histórico do git antes de publicar: o modelo dlib (~95 MB), os documentos de pré-projeto e os dados de piscada continuam nos commits antigos.
 - [ ] Padronizar o idioma do código e das mensagens (hoje há português e inglês misturados).
 
 ### Qualidade
@@ -290,7 +278,7 @@ Use um prefixo que diga o tipo de mudança:
 | `feat/` | Nova funcionalidade | `feat/clique-direito` |
 | `fix/` | Correção de bug | `fix/cursor-salta-apos-piscada` |
 | `docs/` | Só documentação | `docs/guia-calibracao` |
-| `refactor/` | Reorganização sem mudar comportamento | `refactor/separar-legado` |
+| `refactor/` | Reorganização sem mudar comportamento | `refactor/separar-suavizacao` |
 | `test/` | Testes | `test/screen-calibration` |
 | `exp/` | Experimento que pode ser descartado | `exp/features-cubicas` |
 | `chore/` | Configuração, dependências, CI | `chore/github-actions` |
@@ -350,5 +338,4 @@ Distribuído sob a **licença MIT**. Veja [LICENSE](LICENSE).
 
 - Baseado em [GazeTracking](https://github.com/antoinelame/GazeTracking), © 2019 Antoine Lamé, também sob licença MIT. O aviso de copyright original deve ser mantido.
 - Usa o [MediaPipe Face Landmarker](https://developers.google.com/mediapipe/solutions/vision/face_landmarker), do Google (Apache 2.0).
-- O modelo legado `shape_predictor_68_face_landmarks.dat` (dlib) foi treinado com o dataset iBUG 300-W, cuja licença **não permite uso comercial**. Se pretender uso comercial, não use a base `--legacy`.
 - O detector de piscada usa o Eye Aspect Ratio de Soukupová & Čech (2016).

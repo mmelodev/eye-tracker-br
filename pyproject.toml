@@ -3,16 +3,16 @@ requires = ["setuptools>=78", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "gaze-tracking"
+name = "eye-tracker-br"
 version = "0.1.0"
-description = "Webcam-based eye tracking system that provides pupil position and gaze direction in real time."
+description = "Controle do cursor pelo olhar com webcam comum e clique por piscada deliberada, focado em acessibilidade."
 readme = "README.md"
 license = { file = "LICENSE" }
-authors = [{ name = "Antoine Lamé" }]
+authors = [{ name = "Murilo Melo" }]
 requires-python = ">=3.10"
-keywords = ["gaze", "eye-tracking", "computer-vision", "opencv", "dlib"]
+keywords = ["gaze", "eye-tracking", "computer-vision", "opencv", "mediapipe", "accessibility"]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
@@ -31,19 +31,11 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/antoinelame/GazeTracking"
-Repository = "https://github.com/antoinelame/GazeTracking"
-Issues = "https://github.com/antoinelame/GazeTracking/issues"
+Homepage = "https://github.com/mmelodev/eye-tracker-br"
+Repository = "https://github.com/mmelodev/eye-tracker-br"
+Issues = "https://github.com/mmelodev/eye-tracker-br/issues"
 
 [project.optional-dependencies]
-# A base de detecção antiga (dlib) virou opcional: o MediaPipe passou a ser
-# o padrão, e o dlib é o maior atrito de instalação do projeto (compilação
-# via CMake, sem wheel para versões recentes do Python). Instale com
-# `pip install -e ".[legacy]"` só para comparar as duas bases
-# (`python cursor_poc.py --legacy`).
-legacy = [
-    "dlib>=20.0",
-]
 dev = [
     "ruff>=0.7",
     "pytest>=8.0",
@@ -53,7 +45,7 @@ dev = [
 packages = ["gaze_tracking"]
 
 [tool.setuptools.package-data]
-gaze_tracking = ["trained_models/*.dat", "trained_models/*.task"]
+gaze_tracking = ["trained_models/*.task"]
 
 [tool.ruff]
 line-length = 120

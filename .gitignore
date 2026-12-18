@@ -3,10 +3,13 @@ __pycache__/
 *.py[cod]
 *$py.class
 
-# Calibração pessoal do controle por olhar (cursor_poc.py) -- especifica
-# de cada pessoa/webcam/monitor, nao deve ser versionada. Um arquivo por
-# base de deteccao, porque as faixas de ratio sao incompativeis entre si.
+# Dados biométricos pessoais -- específicos de cada pessoa/webcam/monitor,
+# nunca devem ser versionados:
+#   calibração do olhar (cursor_poc.py)
+#   amostras e modelo de piscada (coletar_piscadas.py)
 gaze_calibration*.json
+blink_samples.json
+blink_intent_model.json
 
 # C extensions
 *.so

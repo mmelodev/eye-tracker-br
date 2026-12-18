@@ -1,8 +1,8 @@
 """Rastreamento de olhar sobre o MediaPipe Face Landmarker.
 
-Substitui a base de detecção do `GazeTracking` (dlib + limiarização de
-contorno) mantendo exatamente a mesma interface pública, de modo que
-`cursor_poc.py` e o `ScreenCalibration` funcionem sem alteração.
+Substitui a base de detecção do GazeTracking original, de Antoine Lamé
+(dlib + limiarização de contorno), mantendo a mesma interface pública
+(`is_left()`, `pupil_left_coords()` etc.).
 
 Por que trocar
 --------------
@@ -31,20 +31,18 @@ causas estruturais, e o que muda aqui:
 """
 
 import math
+from pathlib import Path
 
 import cv2
 import mediapipe as mp
 import numpy as np
-from mediapipe.tasks.python import BaseOptions
-from mediapipe.tasks.python import vision
-
-from pathlib import Path
+from mediapipe.tasks.python import BaseOptions, vision
 
 from .features import IRIS_DIAMETER_MM, euler_from_matrix
 
 
 class MediaPipeGazeTracking:
-    """Mesma interface pública de `GazeTracking`, outra base de detecção."""
+    """Mesma interface pública do GazeTracking original, sobre o MediaPipe."""
 
     # Índices do Face Mesh (478 landmarks, com refinamento de íris).
     #

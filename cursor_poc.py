@@ -1,14 +1,9 @@
 """
-Prova de conceito: controle do cursor do mouse pelo olhar, com clique ao piscar.
+Controle do cursor do mouse pelo olhar, com clique por piscada deliberada.
 
-Fases 1+2+3 (adiantada) do roadmap de execução do projeto (ver PRÉ PROJETO .docx):
-    - "Navegador ou aplicativo?" -> aplicativo nativo (decisão já tomada)
-    - "Como será feito o clique?" -> ao piscar (decisão já tomada)
-    - Calibração contínua (Fase 3) -> versão simplificada de 5 pontos,
-      implementada aqui antes do previsto porque o esquema anterior
-      (controle por velocidade/joystick, Fases 1+2) não dava a sensação de
-      "olhar para um ponto e o cursor ir até lá", que é o que o usuário
-      realmente precisa para o objetivo do projeto.
+Uso:
+    python cursor_poc.py                 # usa a calibração salva, se houver
+    python cursor_poc.py --recalibrate   # força uma calibração nova
 
 Histórico de iterações:
     v1 (zona + passo fixo por frame): sensibilidade excessiva e nenhuma
@@ -17,14 +12,13 @@ Histórico de iterações:
     v2 (velocidade contínua e proporcional): resolveu a sensibilidade,
        mas ainda é controle por VELOCIDADE (joystick), não por POSIÇÃO --
        ao voltar o olhar pro centro o cursor simplesmente para onde
-       estiver, não volta para debaixo do olhar. Usuário confirmou que
-       esperava controle por posição.
-    v3 (esta versão): mapeamento direto ratio->coordenada de tela via
-       gaze_tracking.ScreenCalibration, calibrado com 5 pontos reais na
-       tela. Isso também elimina de vez a dúvida sobre convenção
-       esquerda/direita (mirrored) -- a calibração grava o que o ratio
-       realmente vale quando a pessoa olha pra cada lado de verdade, não
-       importa a convenção teórica.
+       estiver, não volta para debaixo do olhar.
+    v3 (esta versão): controle por POSIÇÃO, com mapeamento direto das
+       medidas de olhar para a coordenada de tela via
+       gaze_tracking.ScreenCalibration, calibrado com uma grade de 15
+       pontos reais na tela. Isso também elimina a dúvida sobre convenção
+       esquerda/direita (mirrored) -- a calibração grava o que a medida
+       realmente vale quando a pessoa olha pra cada lado de verdade.
 """
 
 import sys
@@ -42,14 +36,12 @@ from gaze_tracking.features import describe_groups
 pyautogui.FAILSAFE = True
 pyautogui.PAUSE = 0
 
-# Um arquivo de calibração por base de detecção: as duas produzem faixas de
-# ratio completamente diferentes, então reaproveitar a calibração de uma na
-# outra daria um mapeamento errado sem nenhum aviso.
-CALIBRATION_FILES = {
-    "mediapipe": "gaze_calibration_mediapipe.json",
-    "legacy": "gaze_calibration_dlib.json",
-}
-# Grade 3x3, em fração da tela. Substituiu a cruz de 5 pontos por dois
+# Nome mantido da época em que havia duas bases de detecção, para que as
+# calibrações já salvas continuem sendo reaproveitadas.
+CALIBRATION_FILE = "gaze_calibration_mediapipe.json"
+
+# Grade de 15 pontos (3 colunas x 5 níveis), em fração da tela. Substituiu a
+# cruz de 5 pontos por dois
 # motivos:
 #
 # 1. Os CANTOS passam a ser amostrados. A cruz só media os meios das
@@ -314,20 +306,8 @@ def clamp(value, low, high):
 
 
 def main():
-    # --legacy usa a base antiga (dlib) para comparar as duas no Campo de
-    # Prova com o mesmo relatório. Sem a flag, usa o MediaPipe.
-    if "--legacy" in sys.argv:
-        from gaze_tracking import GazeTracking
-
-        gaze = GazeTracking()
-        base = "legacy"
-        print("Base de detecção: dlib (legado)")
-    else:
-        gaze = MediaPipeGazeTracking()
-        base = "mediapipe"
-        print("Base de detecção: MediaPipe Face Landmarker")
-
-    calibration_file = CALIBRATION_FILES[base]
+    gaze = MediaPipeGazeTracking()
+    calibration_file = CALIBRATION_FILE
     webcam = cv2.VideoCapture(0)
 
     if not webcam.isOpened():
