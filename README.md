@@ -1,200 +1,354 @@
-# Gaze Tracking
+# Eye Tracker BR
 
-![made-with-python](https://img.shields.io/badge/Made%20with-Python-1f425f.svg)
-![Open Source Love](https://badges.frapsoft.com/os/v1/open-source.svg?v=103)
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-[![GitHub stars](https://img.shields.io/github/stars/antoinelame/GazeTracking.svg?style=social)](https://github.com/antoinelame/GazeTracking/stargazers)
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-1f425f.svg)
+![Licença: MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-yellow.svg)
+![Status: prova de conceito](https://img.shields.io/badge/status-prova%20de%20conceito-orange.svg)
 
-This is a Python library (3.10+) that provides a **webcam-based eye tracking system**. It gives you the exact position of the pupils and the gaze direction, in real time.
+Controle do cursor do mouse **pelo olhar**, usando apenas uma webcam comum, com **clique por piscada deliberada**.
 
-[![Demo](https://i.imgur.com/WNqgQkO.gif)](https://youtu.be/YEZMk1P0-yw)
+O objetivo é acessibilidade: permitir que pessoas com mobilidade reduzida nas mãos operem o computador sem hardware especializado de eye tracking. Tudo roda localmente: nenhum frame da câmera sai da máquina.
 
-## Installation
+> **Status:** prova de conceito em desenvolvimento ativo. Já dá para controlar o cursor e clicar, mas a precisão ainda não é suficiente para uso diário sem paciência. Veja [Limitações](#limitações) e [Pendências](#pendências-e-roadmap) antes de depender disso.
 
-Clone the project:
+---
 
-```shell
-git clone https://github.com/antoinelame/GazeTracking.git
-cd GazeTracking
+## Sumário
+
+- [Origem do projeto](#origem-do-projeto)
+- [Como funciona](#como-funciona)
+- [Estrutura do repositório](#estrutura-do-repositório)
+- [Instalação](#instalação)
+- [Uso](#uso)
+- [Uso como biblioteca](#uso-como-biblioteca)
+- [Resultados medidos](#resultados-medidos)
+- [Pontos fortes](#pontos-fortes)
+- [Limitações](#limitações)
+- [Pendências e roadmap](#pendências-e-roadmap)
+- [Como contribuir](#como-contribuir)
+- [Privacidade](#privacidade)
+- [Créditos e licença](#créditos-e-licença)
+
+---
+
+## Origem do projeto
+
+Este projeto começou como um fork de [GazeTracking](https://github.com/antoinelame/GazeTracking), de Antoine Lamé, que detecta a pupila com **dlib** e limiarização de contorno e informa se a pessoa olha para a esquerda, direita ou centro.
+
+Essa base se mostrou insuficiente para mover um cursor até um ponto específico da tela (ver [Resultados medidos](#resultados-medidos)). Por isso o projeto evoluiu em outra direção:
+
+| | GazeTracking original | Eye Tracker BR |
+|---|---|---|
+| Detecção | dlib + limiarização da pupila | **MediaPipe Face Landmarker** (478 landmarks, com íris) |
+| Saída | esquerda / direita / centro | **coordenada (x, y) na tela** |
+| Calibração | limiar de binarização | **grade de 15 pontos + regressão ridge** |
+| Movimento de cabeça | não tratado | **pose de cabeça entra no modelo** |
+| Piscada | flag `is_blinking()` | **clique por piscada deliberada**, com classificador opcional treinado por pessoa |
+
+A base dlib original continua no repositório como **legado opcional**, apenas para comparação (`--legacy`).
+
+---
+
+## Como funciona
+
+```
+webcam ──► MediaPipeGazeTracking ──► gaze_measurements() ──► features.build_vector()
+                                                                       │
+                cursor ◄── suavização ◄── curva de resposta ◄── ScreenCalibration (ridge)
+                                                                       
+webcam ──► EAR (abertura do olho) ──► BlinkTracker ──► BlinkIntentClassifier ──► clique
 ```
 
-Requires **Python 3.10+**. Pick one of the four options below.
+1. **Medida do olhar.** A posição da íris é medida em relação aos **cantos do olho** (referência anatômica estável), não a um recorte da imagem. O eixo vertical é normalizado pela largura do olho, que não muda quando a pálpebra desce.
+2. **Features.** Razões de olhar de cada olho, termos polinomiais, pose de cabeça (pitch/yaw/roll), distância estimada pelo tamanho da íris e interações entre olhar e cabeça. Os grupos podem ser ligados e desligados em [features.py](gaze_tracking/features.py).
+3. **Calibração.** A pessoa olha para 15 pontos na tela. Cada frame vira uma amostra; uma regressão ridge, com `alpha` escolhido por validação cruzada e descarte de amostras grosseiramente erradas, mapeia features para pixels.
+4. **Cursor.** Mediana sobre as últimas leituras, curva de resposta que amortece o ruído perto do centro e suavização exponencial adaptativa.
+5. **Clique.** O cursor congela enquanto o olho está fechado. O clique dispara por piscada longa (≥ 0,4 s) ou, se houver modelo treinado, quando um classificador logístico julga a piscada como deliberada.
 
-### Option 1 — pip
+---
 
-The standard way. Works everywhere.
+## Estrutura do repositório
+
+```
+.
+├── cursor_poc.py              # Aplicativo principal: controle do cursor pelo olhar + clique por piscada
+├── coletar_piscadas.py        # Coleta piscadas rotuladas e treina o classificador de intenção
+├── teste_precisao.html        # "Campo de Prova": página para medir a precisão do cursor
+├── example.py                 # Demo do GazeTracking original (requer o extra [legacy])
+├── gaze_tracking/
+│   ├── __init__.py
+│   ├── mediapipe_tracking.py  # Rastreador principal (MediaPipe)
+│   ├── features.py            # Montagem do vetor de features
+│   ├── screen_calibration.py  # Mapeamento olhar → tela (ridge + validação cruzada)
+│   ├── blink_intent.py        # Detecção de piscada e classificador de intenção
+│   ├── gaze_tracking.py       # [legado] Rastreador dlib original
+│   ├── eye.py, pupil.py       # [legado] Isolamento do olho e detecção de pupila
+│   ├── calibration.py         # [legado] Calibração do limiar de binarização
+│   └── trained_models/
+│       ├── face_landmarker.task                 # Modelo MediaPipe (~3,7 MB)
+│       └── shape_predictor_68_face_landmarks.dat # [legado] Modelo dlib (~95 MB)
+├── pyproject.toml
+├── environment.yml            # [legado] Ambiente conda da base dlib
+├── Dockerfile, build_and_run.sh # [legado] Container Linux da demo original
+└── PRÉ PROJETO .docx          # Documento de pré-projeto (motivação e roadmap original)
+```
+
+---
+
+## Instalação
+
+Requer **Python 3.10+** e uma webcam. Desenvolvido e testado principalmente no **Windows 11**.
 
 ```shell
+git clone https://github.com/mmelodev/eye-tracker-br.git
+cd eye-tracker-br
+
 python -m venv .venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+# Windows:      .venv\Scripts\activate
+# Linux/macOS:  source .venv/bin/activate
+
 pip install -e .
 ```
 
-### Option 2 — uv
-
-A faster alternative to pip. [Install uv first](https://docs.astral.sh/uv/getting-started/installation/).
+Com [uv](https://docs.astral.sh/uv/):
 
 ```shell
 uv venv
 uv pip install -e .
 ```
 
-### Option 3 — Anaconda
-
-If you already use conda.
+Extras opcionais:
 
 ```shell
-conda env create --file environment.yml
-conda activate GazeTracking
+pip install -e ".[dev]"     # ruff e pytest
+pip install -e ".[legacy]"  # dlib, só para comparar com a base antiga
 ```
 
-### Option 4 — Docker
+> **Sobre o dlib:** ele não é mais necessário. Instale o extra `legacy` apenas se for usar `--legacy` ou `example.py`. A instalação do dlib pode exigir CMake e um compilador C++, e pode não haver wheel para versões recentes do Python.
 
-Runs in an isolated container. **Linux only** (uses your webcam and display).
+---
+
+## Uso
+
+### 1. Controle do cursor
 
 ```shell
-./build_and_run.sh
+python cursor_poc.py
 ```
 
-> **Trouble installing dlib?** The wheel usually installs fine. If pip tries to compile it from source, install CMake first: `brew install cmake` (macOS) or `sudo apt install cmake build-essential` (Ubuntu).
+Na primeira execução aparece a **calibração**: 15 pontos verdes em tela cheia, um de cada vez. Olhe fixamente para cada um **movendo só os olhos**. Leva cerca de 25 segundos. A calibração fica salva em `gaze_calibration_mediapipe.json` e é reaproveitada nas próximas execuções.
 
-### Run the demo
+| Ação | Como |
+|---|---|
+| Mover o cursor | Olhar para o ponto desejado |
+| Clicar | Fechar os olhos de propósito (≥ 0,4 s, ou conforme o classificador) |
+| Pausar (failsafe) | Mover o mouse físico até o canto superior esquerdo |
+| Sair | `ESC` na janela de vídeo |
+
+Opções:
+
+| Flag | Efeito |
+|---|---|
+| `--recalibrate` | Ignora a calibração salva e calibra de novo |
+| `--legacy` | Usa a base dlib antiga (requer `.[legacy]`), com calibração separada |
+
+A janela de vídeo mostra dados de diagnóstico: razões de olhar, alvo bruto, posição suavizada e um aviso quando a cabeça sai da pose vista na calibração.
+
+**Dicas para uma boa calibração:** rosto bem iluminado e de frente, webcam centralizada acima do monitor, e a cabeça na mesma posição em que você vai usar depois.
+
+### 2. Treinar o clique por piscada (opcional, recomendado)
 
 ```shell
-python example.py
+python coletar_piscadas.py
 ```
 
-## Simple Demo
+Duas rodadas de cerca de 25 piscadas cada: uma **natural** e uma **deliberada**. O script treina um classificador e salva `blink_intent_model.json`, que o `cursor_poc.py` carrega automaticamente. Sem esse arquivo, o clique usa o limiar fixo de duração. Coletas novas se somam às anteriores (`blink_samples.json`).
+
+### 3. Medir a precisão (Campo de Prova)
+
+Abra `teste_precisao.html` no navegador, em tela cheia, com o `cursor_poc.py` rodando. A página mostra alvos, registra onde o clique caiu e gera um relatório de erro, inclusive indicando quando o problema é de calibração e não de ruído.
+
+---
+
+## Uso como biblioteca
 
 ```python
 import cv2
-from gaze_tracking import GazeTracking
+from gaze_tracking import MediaPipeGazeTracking, ScreenCalibration
 
-gaze = GazeTracking()
+gaze = MediaPipeGazeTracking()
 webcam = cv2.VideoCapture(0)
 
-while True:
-    _, frame = webcam.read()
-    gaze.refresh(frame)
-
-    new_frame = gaze.annotated_frame()
-    text = ""
-
-    if gaze.is_right():
-        text = "Looking right"
-    elif gaze.is_left():
-        text = "Looking left"
-    elif gaze.is_center():
-        text = "Looking center"
-
-    cv2.putText(new_frame, text, (60, 60), cv2.FONT_HERSHEY_DUPLEX, 2, (255, 0, 0), 2)
-    cv2.imshow("Demo", new_frame)
-
-    if cv2.waitKey(1) == 27:
-        break
-```
-
-## Documentation
-
-In the following examples, `gaze` refers to an instance of the `GazeTracking` class.
-
-### Creating the tracker
-
-```python
-gaze = GazeTracking(mirrored=False, detection_downscale=0.5, redetect_interval=5)
-```
-
-- `mirrored`: by default (`False`), `is_left()`/`is_right()` describe direction **as seen in the raw camera frame** — the opposite of the subject's own left/right, exactly like reading a normal (non-mirror) photo of someone facing you. If your app flips the frame before displaying it (`cv2.flip(frame, 1)`, common for a "selfie" preview), set this to `True` so the reported direction matches what's shown on screen.
-- `detection_downscale`: the face detector (the slowest step of the pipeline) runs on the frame shrunk by this factor. Lower is faster but less accurate on small/far faces. Use `1.0` to disable downscaling.
-- `redetect_interval`: number of frames between full face re-detections. In between, the face is followed with a lightweight correlation tracker instead of re-running the detector, which is much cheaper. Detection also happens immediately, regardless of this interval, if the tracker's confidence drops (e.g. fast motion, occlusion). Use `1` for the old per-frame-detection behavior.
-- When multiple faces appear in frame, the largest one (closest to the camera) is tracked.
-
-### Refresh the frame
-
-```python
+ret, frame = webcam.read()
 gaze.refresh(frame)
+
+gaze.horizontal_ratio()    # posição horizontal do olhar (cresce para a direita da imagem)
+gaze.vertical_ratio()      # posição vertical do olhar (cresce para baixo)
+gaze.head_pose()           # (pitch, yaw, roll) em radianos
+gaze.depth_mm()            # distância estimada do rosto à câmera
+gaze.is_blinking()         # olhos fechados (Eye Aspect Ratio)
+gaze.gaze_measurements()   # dicionário com todas as medidas, entrada da calibração
+gaze.annotated_frame()     # frame com íris e eixos dos olhos desenhados
 ```
 
-Pass the frame to analyze (numpy.ndarray). If you want to work with a video stream, you need to put this instruction in a loop, like the example above.
+`MediaPipeGazeTracking` mantém a interface pública do `GazeTracking` original (`is_left()`, `is_right()`, `is_center()`, `pupil_left_coords()` etc.), então código escrito para a biblioteca original funciona trocando a classe.
 
-### Position of the left pupil
+Para mapear para a tela, colete amostras com `ScreenCalibration.add_measurement(medidas, x, y)`, chame `fit()` e depois `map_measurements(medidas)`. Veja `run_calibration()` em [cursor_poc.py](cursor_poc.py) como referência.
 
-```python
-gaze.pupil_left_coords()
+---
+
+## Resultados medidos
+
+Medições feitas com o Campo de Prova durante o desenvolvimento, numa única máquina e numa única pessoa. Servem para comparar versões, **não** como garantia de desempenho.
+
+| Métrica | Base dlib (original) | Base MediaPipe (atual) |
+|---|---|---|
+| Correlação alvo × clique, horizontal | 0,11 | **0,85** |
+| Correlação alvo × clique, vertical | ~0,00 | **0,36** |
+| Espalhamento das leituras | referência | **−55%** |
+| Erro médio | 493 px | em medição |
+
+Para referência, o estado da arte com webcam fica em torno de 139 px de erro médio.
+
+---
+
+## Pontos fortes
+
+- **Sem hardware especial:** qualquer webcam serve.
+- **Local e privado:** nada é enviado para a rede.
+- **Instalação simples:** depende só de `mediapipe`, `opencv-python`, `numpy` e `pyautogui`, todos com wheels prontas.
+- **Compensa movimento de cabeça:** a pose entra como feature, então o mapa não se perde ao menor movimento.
+- **Calibração honesta:** o erro reportado vem de validação cruzada (dados não vistos), não do erro de treino. Também há relatório de erro por região da tela.
+- **Clique pessoal:** o classificador de piscada aprende o gesto de cada pessoa com poucos minutos de coleta, e seus pesos são inspecionáveis.
+- **Decisões documentadas no código:** os comentários explicam o porquê de cada constante e registram o que foi medido e descartado.
+- **Ferramenta de medição incluída:** o Campo de Prova permite comparar mudanças com números, não com impressão.
+
+## Limitações
+
+- **Precisão vertical fraca.** O olho é uma fenda larga e baixa: a íris anda bem menos na vertical, e a correlação vertical (0,36) ainda é baixa. Alvos pequenos na vertical são difíceis.
+- **Precisão geral ainda insuficiente** para alvos pequenos, como o "X" de fechar janela.
+- **Sensível a iluminação, óculos e posição da webcam.** Reflexos e contraluz degradam a detecção.
+- **Calibração por pessoa, webcam e resolução.** Mudar a resolução da tela invalida a calibração salva.
+- **Só um monitor.** O mapeamento usa o monitor principal (`pyautogui.size()`).
+- **Fadiga visual.** Uso prolongado com o olhar como ponteiro cansa; não há pausa automática ou modo de descanso.
+- **Clique único apenas.** Não há clique direito, arrastar, rolagem nem duplo clique.
+- **Testado em poucos ambientes**, principalmente Windows 11 com uma única pessoa.
+- **Interface só por terminal e janelas OpenCV**, sem instalador ou interface gráfica.
+
+---
+
+## Pendências e roadmap
+
+### Organização do repositório (prioritário para o open-source)
+
+- [ ] Atualizar `pyproject.toml`: nome do pacote, autores e URLs ainda apontam para o projeto original.
+- [ ] Remover do versionamento `blink_samples.json` e `blink_intent_model.json`. São dados pessoais de piscada e devem entrar no `.gitignore`, como já acontece com `gaze_calibration*.json`.
+- [ ] Decidir se `PRÉ PROJETO .docx` e o backup devem ficar públicos; se sim, considerar convertê-los para Markdown em `docs/`.
+- [ ] Tirar o modelo dlib de ~95 MB do repositório (download sob demanda ou Git LFS). Ele está perto do limite de 100 MB do GitHub e não é mais necessário por padrão.
+- [ ] Atualizar ou aposentar `example.py`, `Dockerfile`, `build_and_run.sh` e `environment.yml`, que ainda usam a base dlib (o Docker hoje não instala o dlib, então a demo dele falha).
+- [ ] Padronizar o idioma do código e das mensagens (hoje há português e inglês misturados).
+
+### Qualidade
+
+- [ ] Criar a suíte de testes: `pytest` está configurado, mas não há pasta `tests/`. Boas candidatas: `features.build_vector`, `ScreenCalibration.fit/load`, `blink_intent.extract_features`.
+- [ ] CI no GitHub Actions rodando `ruff` e `pytest` em cada pull request.
+- [ ] Testar em Linux e macOS.
+
+### Funcionalidade
+
+- [ ] Melhorar a precisão vertical.
+- [ ] Recalibração contínua/incremental durante o uso.
+- [ ] Clique direito, duplo clique, arrastar e rolagem.
+- [ ] Suporte a múltiplos monitores.
+- [ ] Modo de pausa por gesto (sem precisar do mouse físico).
+- [ ] Interface gráfica de configuração e empacotamento como aplicativo instalável.
+- [ ] Validação com usuários do público-alvo.
+
+Se for trabalhar em algum desses itens, abra (ou comente) uma issue antes, para evitar trabalho duplicado.
+
+---
+
+## Como contribuir
+
+Contribuições são bem-vindas: código, testes, documentação, relatos de uso e principalmente **medições em hardware diferente**.
+
+### Fluxo de trabalho
+
+1. Faça um **fork** do repositório (ou crie uma branch, se tiver acesso de escrita).
+2. Crie uma branch a partir da `main` atualizada.
+3. Faça commits pequenos e focados.
+4. Rode `ruff check .` antes de enviar.
+5. Abra um **pull request** para a `main`.
+
+### Branches
+
+A `main` deve estar sempre funcional. **Não faça commit direto nela**: todo trabalho passa por pull request.
+
+Use um prefixo que diga o tipo de mudança:
+
+| Prefixo | Uso | Exemplo |
+|---|---|---|
+| `feat/` | Nova funcionalidade | `feat/clique-direito` |
+| `fix/` | Correção de bug | `fix/cursor-salta-apos-piscada` |
+| `docs/` | Só documentação | `docs/guia-calibracao` |
+| `refactor/` | Reorganização sem mudar comportamento | `refactor/separar-legado` |
+| `test/` | Testes | `test/screen-calibration` |
+| `exp/` | Experimento que pode ser descartado | `exp/features-cubicas` |
+| `chore/` | Configuração, dependências, CI | `chore/github-actions` |
+
+Uma branch deve tratar de **um assunto só**. Se surgir outra ideia no meio do caminho, abra outra branch.
+
+### Commits
+
+Recomendamos [Conventional Commits](https://www.conventionalcommits.org/pt-br/), em português:
+
+```
+feat: adiciona clique direito por piscada de um olho só
+fix: congela o cursor durante a recuperação da piscada
+docs: explica o relatório de erro por região
 ```
 
-Returns the coordinates (x,y) of the left pupil.
+### Pull requests
 
-### Position of the right pupil
+Um bom PR:
 
-```python
-gaze.pupil_right_coords()
+- **Explica o porquê**, não só o quê.
+- **Traz números quando mexe em precisão.** Mudanças em calibração, features, suavização ou piscada devem incluir medições de antes e depois no Campo de Prova (erro médio, correlação, cliques involuntários). "Parece melhor" não basta: a validação cruzada já mostrou neste projeto que um ajuste "melhor" no treino pode ser pior em uso.
+- **É pequeno.** PRs grandes demoram mais para revisar e para entrar.
+- **Não inclui dados pessoais:** arquivos de calibração, amostras de piscada, gravações ou fotos de rosto.
+- **Não muda o comportamento padrão sem avisar.** Se alterar constantes como limiares ou suavização, diga isso na descrição.
+- **Atualiza este README** se mudar instalação, uso ou estrutura.
+
+Checklist sugerido para a descrição do PR:
+
+```markdown
+## O que muda
+## Por quê
+## Como testei
+- [ ] `ruff check .` sem erros
+- [ ] Rodei `cursor_poc.py` com calibração nova
+- [ ] Medições antes/depois no Campo de Prova (se aplicável)
+## Ambiente
+SO, webcam, resolução, óculos (s/n), iluminação
 ```
 
-Returns the coordinates (x,y) of the right pupil.
+### Issues
 
-### Looking to the left
+Ao relatar um problema, inclua: sistema operacional, versão do Python, modelo e resolução da webcam, a saída do terminal do `cursor_poc.py` (ela traz o resumo da calibração e o erro por região) e, se possível, o relatório do Campo de Prova.
 
-```python
-gaze.is_left()
-```
+---
 
-Returns `True` if the user is looking to the left.
+## Privacidade
 
-### Looking to the right
+- Todo o processamento é local. Nenhuma imagem ou medida é enviada para a rede.
+- Os arquivos `gaze_calibration_*.json`, `blink_samples.json` e `blink_intent_model.json` contêm dados biométricos derivados do seu rosto e dos seus olhos. **Não os compartilhe nem os envie em pull requests.**
 
-```python
-gaze.is_right()
-```
+---
 
-Returns `True` if the user is looking to the right.
+## Créditos e licença
 
-### Looking at the center
+Distribuído sob a **licença MIT**. Veja [LICENSE](LICENSE).
 
-```python
-gaze.is_center()
-```
-
-Returns `True` if the user is looking at the center.
-
-### Horizontal direction of the gaze
-
-```python
-ratio = gaze.horizontal_ratio()
-```
-
-Returns a number between 0.0 and 1.0 that indicates the horizontal direction of the gaze. The extreme right is 0.0, the center is 0.5 and the extreme left is 1.0.
-
-### Vertical direction of the gaze
-
-```python
-ratio = gaze.vertical_ratio()
-```
-
-Returns a number between 0.0 and 1.0 that indicates the vertical direction of the gaze. The extreme top is 0.0, the center is 0.5 and the extreme bottom is 1.0.
-
-### Blinking
-
-```python
-gaze.is_blinking()
-```
-
-Returns `True` if the user's eyes are closed.
-
-### Webcam frame
-
-```python
-frame = gaze.annotated_frame()
-```
-
-Returns the main frame with pupils highlighted.
-
-## You want to help?
-
-Your suggestions, bugs reports and pull requests are welcome and appreciated. You can also starring ⭐️ the project!
-
-If the detection of your pupils is not completely optimal, you can send me a video sample of you looking in different directions. I would use it to improve the algorithm.
-
-## Licensing
-
-This project is released by Antoine Lamé under the terms of the MIT Open Source License. View LICENSE for more information.
+- Baseado em [GazeTracking](https://github.com/antoinelame/GazeTracking), © 2019 Antoine Lamé, também sob licença MIT. O aviso de copyright original deve ser mantido.
+- Usa o [MediaPipe Face Landmarker](https://developers.google.com/mediapipe/solutions/vision/face_landmarker), do Google (Apache 2.0).
+- O modelo legado `shape_predictor_68_face_landmarks.dat` (dlib) foi treinado com o dataset iBUG 300-W, cuja licença **não permite uso comercial**. Se pretender uso comercial, não use a base `--legacy`.
+- O detector de piscada usa o Eye Aspect Ratio de Soukupová & Čech (2016).
